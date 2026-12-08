@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Money">
+<link rel="apple-touch-icon" href="icon.png"><link rel="manifest" href="manifest.webmanifest">
+<title>Money</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3f1;--card:#fff;--ink:#12302b;--mut:#5d736e;--acc:#0b6e5f;--on:#fff;--bad:#b3362c}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1a18;--card:#172a26;--ink:#e6f0ed;--mut:#93aaa4;--acc:#5fd0b8;--on:#06221d;--bad:#ff8d80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:calc(16px + env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom));max-width:520px;margin-inline:auto}
+h2{font-size:18px;margin:28px 0 8px}
+.left{font-size:48px;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mut{color:var(--mut);font-size:14px}.bad{color:var(--bad)}
+section,form{background:var(--card);border-radius:14px;padding:14px}
+input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid transparent;border-radius:10px;padding:11px;width:100%;min-width:0}
+button{background:var(--acc);color:var(--on);font-weight:600}
+.plain{background:none;color:var(--acc);width:auto;padding:6px}
+form{display:grid;gap:8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0}
+progress{width:100%;accent-color:var(--acc)}
+</style></head><body>
+<input type="month" id="month" aria-label="Month">
+<p class="mut" style="margin-bottom:0">Left this month</p>
+<div class="left" id="left"></div>
+<div class="mut" id="sum"></div>
+
+<h2>Add</h2>
+<form id="add">
+<select id="type" aria-label="Type"><option value="out">Spending</option><option value="in">Income</option><option value="save">Put into savings</option><option value="take">Take out of savings</option></select>
+<input id="amt" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="Amount" required>
+<select id="cat" aria-label="Category"></select>
+<input id="note" placeholder="Note (optional)">
+<input id="date" type="date" aria-label="Date" required>
+<button>Save entry</button>
+</form>
+
+<h2>Where it went</h2><section id="cats"></section>
+<h2>Savings goals</h2><section id="goals"></section>
+<form id="goalForm" style="margin-top:8px"><input id="gname" placeholder="Goal name" required><input id="gtarget" type="number" inputmode="decimal" min="1" step="0.01" placeholder="Target amount" required><button>Add goal</button></form>
+<h2>Entries</h2><section id="list"></section>
+
+<h2>Settings and backup</h2>
+<form onsubmit="return false">
+<label class="mut">Currency<select id="cur"><option>AED</option><option>EGP</option><option>USD</option><option>GBP</option><option>EUR</option></select></label>
+<button type="button" id="exp">Export backup</button>
+<label class="mut">Restore from backup<input type="file" id="imp" accept=".json,application/json"></label>
+</form>
+
+<script>
+const $=id=>document.getElementById(id), KEY='money-v1';
+const SPEND=['Food','Transport','Bills','Shopping','Fun','Health','Study','Other'];
+let db={cur:'AED',tx:[],goals:[]};
+try{db=Object.assign(db,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){alert('Could not read saved data. Restore a backup before adding entries.')}
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){alert('Could not save. Check phone storage.')}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const fmt=c=>esc(db.cur)+' '+(c/100).toLocaleString('en',{maximumFractionDigits:2});
+const today=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const saved=g=>db.tx.filter(t=>t.cat===g&&(t.type==='save'||t.type==='take')).reduce((a,t)=>a+(t.type==='save'?t.amt:-t.amt),0);
+
+function options(){
+  const t=$('type').value;
+  const list=t==='out'?SPEND:t==='in'?['Salary','Side income','Family','Other']:['General savings',...db.goals.map(g=>g.name)];
+  $('cat').innerHTML=list.map(c=>`<option>${esc(c)}</option>`).join('');
+}
+function render(){
+  const m=$('month').value, rows=db.tx.filter(t=>t.date.startsWith(m));
+  const total=k=>rows.filter(t=>t.type===k).reduce((a,t)=>a+t.amt,0);
+  const spent=total('out'), inc=total('in'), sv=total('save')-total('take'), left=inc-spent-sv;
+  $('left').textContent=db.cur+' '+(left/100).toLocaleString('en',{maximumFractionDigits:2});
+  $('left').className='left'+(left<0?' bad':'');
+  $('sum').innerHTML=`Income ${fmt(inc)}, spent ${fmt(spent)}, saved ${fmt(sv)}`;
+  const by={};rows.filter(t=>t.type==='out').forEach(t=>by[t.cat]=(by[t.cat]||0)+t.amt);
+  $('cats').innerHTML=Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<div class="row"><span>${esc(c)}</span><span>${fmt(v)}</span></div><progress max="${spent}" value="${v}"></progress>`).join('')||'<div class="mut">Add a spending entry to see the breakdown.</div>';
+  $('goals').innerHTML=`<div class="row"><span>General savings</span><span>${fmt(saved('General savings'))}</span></div>`+db.goals.map((g,i)=>`<div class="row"><span>${esc(g.name)}<br><span class="mut">${fmt(saved(g.name))} of ${fmt(g.target)}</span></span><button class="plain" data-goal="${i}">Remove</button></div><progress max="${g.target}" value="${Math.max(0,saved(g.name))}"></progress>`).join('');
+  const label={out:'−',in:'+',save:'Saved ',take:'Withdrew '};
+  $('list').innerHTML=rows.slice().sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id).map(t=>`<div class="row"><span>${esc(t.cat)}<br><span class="mut">${esc(t.date)} ${esc(t.note)}</span></span><span>${label[t.type]||''}${fmt(t.amt)} <button class="plain" data-tx="${Number(t.id)}">Delete</button></span></div>`).join('')||'<div class="mut">No entries this month.</div>';
+}
+$('add').onsubmit=e=>{e.preventDefault();
+  db.tx.push({id:Date.now(),type:$('type').value,amt:Math.round($('amt').value*100),cat:$('cat').value,note:$('note').value,date:$('date').value});
+  store();$('month').value=$('date').value.slice(0,7);$('amt').value=$('note').value='';render()};
+$('goalForm').onsubmit=e=>{e.preventDefault();
+  const name=$('gname').value.trim();
+  if(!name||name==='General savings'||db.goals.some(g=>g.name===name))return alert('Pick a new goal name.');
+  db.goals.push({name,target:Math.round($('gtarget').value*100)});store();e.target.reset();options();render()};
+document.body.onclick=e=>{const d=e.target.dataset;
+  if(d.tx&&confirm('Delete this entry?'))db.tx=db.tx.filter(t=>t.id!=d.tx);
+  else if(d.goal&&confirm('Remove this goal? Its money moves to General savings.')){
+    const [g]=db.goals.splice(d.goal,1);db.tx.forEach(t=>{if(t.cat===g.name&&(t.type==='save'||t.type==='take'))t.cat='General savings'})}
+  else return;
+  store();options();render()};
+$('type').onchange=options;$('month').onchange=render;
+$('cur').onchange=()=>{db.cur=$('cur').value;store();render()};
+$('exp').onclick=async()=>{
+  const f=new File([JSON.stringify(db)],`money-backup-${today}.json`,{type:'application/json'});
+  if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()};
+$('imp').onchange=async e=>{
+  try{const d=JSON.parse(await e.target.files[0].text());
+    if(!Array.isArray(d.tx)||!Array.isArray(d.goals))throw 0;
+    if(confirm('Replace everything in the app with this backup?')){db=d;store();$('cur').value=db.cur;options();render()}
+  }catch(x){alert('That file is not a Money backup.')}
+  e.target.value=''};
+$('month').value=today.slice(0,7);$('date').value=today;$('cur').value=db.cur;options();render();
+if(navigator.serviceWorker)navigator.serviceWorker.register('sw.js');
+navigator.storage&&navigator.storage.persist&&navigator.storage.persist();
+</script></body></html>
